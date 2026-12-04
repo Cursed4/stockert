@@ -5,3 +5,4 @@ data/
 checkpoints/
 runs/
 *.npz.tmp
+models/

@@ -290,7 +290,7 @@ class ShardWriter:
 
 
 def run(source_url: str, out_dir: Path, target_games: int, max_games: int | None = None,
-        log=print):
+        log=print, max_accepted: int | None = None):
     out_dir.mkdir(parents=True, exist_ok=True)
     progress_path = out_dir / "progress.json"
     if progress_path.exists():
@@ -322,6 +322,9 @@ def run(source_url: str, out_dir: Path, target_games: int, max_games: int | None
     texts = iter_game_texts(stream)
     while True:
         if max_games is not None and state["games_read"] >= max_games:
+            break
+        if max_accepted is not None and state["accepted"] >= max_accepted:
+            log("reached max accepted games")
             break
         if all(c >= per_band for c in band_counts):
             log("all rating bands are full")

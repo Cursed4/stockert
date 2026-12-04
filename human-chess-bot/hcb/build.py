@@ -18,8 +18,9 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--target", type=int, default=500_000, help="total accepted games (split across 16 bands)")
     ap.add_argument("--max-games", type=int, default=None, help="stop after reading this many games")
+    ap.add_argument("--max-accepted", type=int, default=None, help="stop after keeping this many games")
     args = ap.parse_args()
-    state = run(args.url, args.out, args.target, args.max_games)
+    state = run(args.url, args.out, args.target, args.max_games, max_accepted=args.max_accepted)
     print("DONE")
     print({k: v for k, v in state.items() if k != "counters"})
 
