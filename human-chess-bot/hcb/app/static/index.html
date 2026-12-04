@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Human-like Chess Sparring Bot</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --light:#f0d9b5; --dark:#b58863; --hl:#f6f669; --move:#829769; --ink:#222; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, Segoe UI, Arial, sans-serif; margin: 0; background:#2b2b2b; color:#eee; }
+  header { padding: 12px 20px; background:#1d1d1d; font-size: 18px; }
+  main { display:flex; gap:24px; padding:20px; flex-wrap:wrap; align-items:flex-start; }
+  #board { display:grid; grid-template-columns: repeat(8, 64px); grid-template-rows: repeat(8, 64px);
+           border: 4px solid #111; user-select:none; }
+  .sq { width:64px; height:64px; display:flex; align-items:center; justify-content:center;
+        font-size: 46px; line-height:1; cursor:pointer; position:relative; }
+  .sq.light { background: var(--light); } .sq.dark { background: var(--dark); }
+  .sq.sel { box-shadow: inset 0 0 0 4px var(--hl); }
+  .sq.last { background-image: linear-gradient(rgba(246,246,105,.45), rgba(246,246,105,.45)); }
+  .sq.target::after { content:""; width:20px; height:20px; border-radius:50%; background:rgba(0,0,0,.25); position:absolute; }
+  .sq.target.cap::after { width:58px; height:58px; background:transparent; border:6px solid rgba(0,0,0,.25); }
+  .white { color:#fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+  .black { color:#000; }
+  .coord { position:absolute; font-size:11px; opacity:.7; }
+  #panel { width: 360px; background:#333; border-radius:8px; padding:16px; }
+  #panel h2 { margin: 4px 0 12px; font-size: 16px; }
+  label { display:block; margin: 10px 0 4px; font-size: 14px; }
+  .row { display:flex; justify-content:space-between; font-size: 14px; }
+  input[type=range] { width: 100%; }
+  select, input[type=number] { width:100%; padding:6px; background:#222; color:#eee; border:1px solid #555; border-radius:4px; }
+  .btns { display:flex; gap:10px; margin-top:14px; }
+  button { flex:1; padding:8px; border:0; border-radius:4px; background:#4a7fbf; color:#fff; font-size:14px; cursor:pointer; }
+  button.secondary { background:#666; }
+  button:disabled { opacity:.5; cursor:default; }
+  #status { margin: 14px 0 8px; min-height: 22px; font-weight:600; }
+  #err { color:#ff8a80; min-height:18px; font-size:13px; }
+  #moves { max-height: 220px; overflow:auto; font-size:13px; background:#262626; padding:8px; border-radius:4px; margin-top:8px; }
+  .ply { display:flex; gap:8px; padding:2px 0; }
+  .ply .n { color:#888; width:32px; }
+  .ply .by { width:52px; }
+  .ply .bot { color:#9fd0ff; } .ply .user { color:#fff; }
+  .tag { font-size:11px; background:#444; border-radius:3px; padding:1px 5px; margin-right:3px; }
+  .tag.A { background:#8a3b2e; } .tag.D { background:#2e6b8a; } .tag.P { background:#4d5a4d; }
+  .hint { font-size:12px; color:#aaa; margin-top:4px; }
+</style>
+</head>
+<body>
+<header>Human-like Chess Sparring Bot <span style="font-size:13px;color:#aaa">(local only)</span></header>
+<main>
+  <div id="board" aria-label="chessboard"></div>
+
+  <div id="panel">
+    <h2>Settings (applied on New game)</h2>
+    <label>Bot rating (800 - 2400)
+      <input id="rating" type="number" min="800" max="2400" step="50" value="1500">
+    </label>
+    <label>Your colour
+      <select id="color"><option value="white">White</option><option value="black">Black</option></select>
+    </label>
+    <label><input id="auto" type="checkbox" checked> Auto style (learned from real players at this rating)</label>
+
+    <div id="sliders">
+      <label><div class="row"><span>Aggressive</span><span id="v_agg">50</span></div>
+        <input id="agg" type="range" min="0" max="100" value="50"></label>
+      <label><div class="row"><span>Defensive</span><span id="v_def">50</span></div>
+        <input id="def" type="range" min="0" max="100" value="50"></label>
+      <label><div class="row"><span>Passive</span><span id="v_pas">50</span></div>
+        <input id="pas" type="range" min="0" max="100" value="50"></label>
+      <div class="hint">Sliders only apply when Auto style is off.</div>
+    </div>
+
+    <label><div class="row"><span>Variety (temperature)</span><span id="v_temp">1.0</span></div>
+      <input id="temp" type="range" min="0.3" max="2.0" step="0.1" value="1.0"></label>
+    <div class="hint">Low = the bot picks its favourite moves. High = more human variety and mistakes.</div>
+
+    <div class="btns">
+      <button id="new">New game</button>
+      <button id="takeback" class="secondary">Takeback</button>
+    </div>
+    <div id="status"></div>
+    <div id="err"></div>
+
+    <h2 style="margin-top:14px">Moves (style each bot move counted as)</h2>
+    <div id="moves"></div>
+  </div>
+</main>
+
+<script>
+const PIECES = { P:'♙', N:'♘', B:'♗', R:'♖', Q:'♕', K:'♔',
+                 p:'♟', n:'♞', b:'♝', r:'♜', q:'♛', k:'♚' };
+const FILES = 'abcdefgh';
+let state = null;
+let selected = null;
+
+const $ = id => document.getElementById(id);
+
+function bindSliders() {
+  for (const [id, out] of [['agg','v_agg'],['def','v_def'],['pas','v_pas']]) {
+    $(id).addEventListener('input', () => $(out).textContent = $(id).value);
+  }
+  $('temp').addEventListener('input', () => $('v_temp').textContent = (+$('temp').value).toFixed(1));
+  $('auto').addEventListener('change', syncSliderState);
+  syncSliderState();
+}
+function syncSliderState() {
+  const off = $('auto').checked;
+  for (const id of ['agg','def','pas']) $(id).disabled = off;
+}
+
+function parseFen(fen) {
+  const rows = fen.split(' ')[0].split('/');
+  const grid = [];
+  for (const row of rows) {
+    const line = [];
+    for (const ch of row) {
+      if (/\d/.test(ch)) for (let i = 0; i < +ch; i++) line.push(null);
+      else line.push(ch);
+    }
+    grid.push(line);
+  }
+  return grid; // grid[0] is rank 8
+}
+
+function sqName(rank8row, file) { return FILES[file] + (8 - rank8row); }
+
+function render() {
+  const board = $('board');
+  board.innerHTML = '';
+  if (!state || !state.fen) return;
+  const grid = parseFen(state.fen);
+  const flip = state.user_color === 'black';
+  const lastMove = state.moves.length ? state.moves[state.moves.length - 1] : null;
+  const lastSet = new Set(lastMove ? [lastMove.uci.slice(0,2), lastMove.uci.slice(2,4)] : []);
+  const targets = new Map();
+  if (selected) {
+    for (const uci of state.legal) {
+      if (uci.slice(0,2) === selected) targets.set(uci.slice(2,4), uci);
+    }
+  }
+  for (let vr = 0; vr < 8; vr++) {
+    for (let vf = 0; vf < 8; vf++) {
+      const r = flip ? 7 - vr : vr;   // row index in grid (0 = rank 8)
+      const f = flip ? 7 - vf : vf;
+      const name = sqName(r, f);
+      const piece = grid[r][f];
+      const div = document.createElement('div');
+      const light = (r + f) % 2 === 0;
+      div.className = 'sq ' + (light ? 'light' : 'dark');
+      if (lastSet.has(name)) div.classList.add('last');
+      if (selected === name) div.classList.add('sel');
+      if (targets.has(name)) {
+        div.classList.add('target');
+        if (piece) div.classList.add('cap');
+      }
+      if (piece) {
+        const span = document.createElement('span');
+        span.textContent = PIECES[piece];
+        span.className = piece === piece.toUpperCase() ? 'white' : 'black';
+        div.appendChild(span);
+      }
+      div.dataset.sq = name;
+      div.addEventListener('click', () => onSquare(name));
+      board.appendChild(div);
+    }
+  }
+}
+
+async function onSquare(name) {
+  if (!state || state.result || state.turn !== state.user_color) return;
+  if (selected && state.legal.some(u => u.startsWith(selected) && u.slice(2,4) === name)) {
+    const uci = state.legal.find(u => u.startsWith(selected) && u.slice(2,4) === name && u.length === 5 && u[4] === 'q')
+             || state.legal.find(u => u.startsWith(selected) && u.slice(2,4) === name);
+    selected = null;
+    await post('/api/move', { uci });
+    return;
+  }
+  const grid = parseFen(state.fen);
+  const f = FILES.indexOf(name[0]);
+  const r = 8 - parseInt(name[1], 10);
+  const piece = grid[r][f];
+  const mine = piece && ((state.user_color === 'white') === (piece === piece.toUpperCase()));
+  selected = mine ? name : null;
+  render();
+}
+
+function describe(s) {
+  if (s.result) return s.result + ' (press New game to play again)';
+  return s.turn === s.user_color ? 'Your move' : 'Bot is thinking...';
+}
+
+function renderMoves() {
+  const box = $('moves');
+  box.innerHTML = '';
+  const moves = state && state.moves ? state.moves : [];
+  for (let i = 0; i < moves.length; i += 2) {
+    const row = document.createElement('div');
+    row.className = 'ply';
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = (i/2 + 1) + '.';
+    row.appendChild(n);
+    for (const m of [moves[i], moves[i+1]]) {
+      if (!m) continue;
+      const span = document.createElement('span');
+      span.className = 'by ' + m.by;
+      span.textContent = m.san;
+      row.appendChild(span);
+      if (m.by === 'bot') {
+        for (const t of m.tags) {
+          const tg = document.createElement('span');
+          tg.className = 'tag ' + t[0];
+          tg.textContent = t;
+          row.appendChild(tg);
+        }
+      }
+    }
+    box.appendChild(row);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+function applyState(s) {
+  state = s;
+  selected = null;
+  $('status').textContent = describe(s);
+  renderMoves();
+  render();
+}
+
+async function post(path, body) {
+  $('err').textContent = '';
+  const res = await fetch(path, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body || {}) });
+  const data = await res.json();
+  if (!res.ok) {
+    $('err').textContent = data.error || 'error';
+    if (data.fen) applyState(data);
+    return;
+  }
+  applyState(data);
+}
+
+$('new').addEventListener('click', () => post('/api/new', {
+  rating: +$('rating').value,
+  color: $('color').value,
+  auto: $('auto').checked,
+  aggressive: +$('agg').value, defensive: +$('def').value, passive: +$('pas').value,
+  temperature: +$('temp').value,
+}));
+$('takeback').addEventListener('click', () => post('/api/takeback', {}));
+
+bindSliders();
+fetch('/api/state').then(r => r.json()).then(d => { if (d.fen) applyState(d); else render(); });
+</script>
+</body>
+</html>
