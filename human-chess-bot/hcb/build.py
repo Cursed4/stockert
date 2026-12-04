@@ -5,6 +5,7 @@ Example (PowerShell, from the human-chess-bot folder):
 """
 
 import argparse
+import time
 from pathlib import Path
 
 from hcb.pipeline import run
@@ -20,7 +21,16 @@ def main():
     ap.add_argument("--max-games", type=int, default=None, help="stop after reading this many games")
     ap.add_argument("--max-accepted", type=int, default=None, help="stop after keeping this many games")
     args = ap.parse_args()
-    state = run(args.url, args.out, args.target, args.max_games, max_accepted=args.max_accepted)
+    # The download can drop mid-stream. Each retry resumes from the last checkpoint.
+    for attempt in range(1, 21):
+        try:
+            state = run(args.url, args.out, args.target, args.max_games, max_accepted=args.max_accepted)
+            break
+        except (OSError, EOFError, ValueError) as e:
+            print(f"stream error on attempt {attempt}: {e}; resuming from checkpoint", flush=True)
+            time.sleep(5)
+    else:
+        raise SystemExit("gave up after 20 stream errors")
     print("DONE")
     print({k: v for k, v in state.items() if k != "counters"})
 

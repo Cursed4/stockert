@@ -41,6 +41,28 @@ CLK_RE = re.compile(r"\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]")
 HEADER_RE = re.compile(r'^\[(\w+) "(.*)"\]\s*$')
 
 
+def skip_source(stream, skip: int):
+    """Yields the lines of a PGN stream, starting at game number skip+1.
+
+    Games before that are only counted, not parsed, so resuming a long run is quick.
+    """
+    if skip <= 0:
+        yield from stream
+        return
+    seen = 0
+    while True:
+        batch = stream.readlines(1 << 22)
+        if not batch:
+            return
+        for i, line in enumerate(batch):
+            if line.startswith("[Event "):
+                if seen == skip:
+                    yield from batch[i:]
+                    yield from stream
+                    return
+                seen += 1
+
+
 def iter_game_texts(lines):
     """Split a PGN text stream into raw game texts without parsing the moves."""
     buf = []
@@ -316,10 +338,10 @@ def run(source_url: str, out_dir: Path, target_games: int, max_games: int | None
         state["rejects"] = rejects
         progress_path.write_text(json.dumps(state, indent=2))
 
-    games_seen = 0
     skip = state["games_read"]
+    games_seen = skip
     t0 = time.time()
-    texts = iter_game_texts(stream)
+    texts = iter_game_texts(skip_source(stream, skip))
     while True:
         if max_games is not None and state["games_read"] >= max_games:
             break
@@ -334,8 +356,6 @@ def run(source_url: str, out_dir: Path, target_games: int, max_games: int | None
             log("end of stream")
             break
         games_seen += 1
-        if games_seen <= skip:
-            continue  # resumed run: already processed these
         state["games_read"] += 1
 
         headers = headers_of(text)
