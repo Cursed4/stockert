@@ -60,10 +60,19 @@ def moves_of(pgn_text: str) -> list[str] | None:
     return [m.uci() for m in game.mainline_moves()]
 
 
+def normal_time_control(text: str) -> str:
+    """'300' and '300+0' both become '300+0' (base seconds + increment)."""
+    text = str(text or "")
+    if not text or "/" in text:
+        return text
+    return text if "+" in text else text + "+0"
+
+
 class Collector:
-    def __init__(self, out: Path, site: str, lo: int, hi: int, per_bin: int):
+    def __init__(self, out: Path, site: str, lo: int, hi: int, per_bin: int, only_tc: str | None = None):
         out.mkdir(parents=True, exist_ok=True)
         self.site, self.lo, self.hi, self.per_bin = site, lo, hi, per_bin
+        self.only_tc = only_tc  # analysed games must have exactly this time control, e.g. "180+0"
         self.nbins = (hi - lo) // BIN
         self.counts = {tc: [0] * self.nbins for tc in TIME_CLASSES}
         self.games = open(out / f"{site}_games.jsonl", "w")
@@ -83,14 +92,17 @@ class Collector:
         self.results.write(f"{tc},{white},{black},{score},{white_diff},{black_diff}\n")
         self.n_results += 1
 
-    def add_game(self, tc, white, black, score, moves, site_accuracy=None):
+    def add_game(self, tc, white, black, score, moves, site_accuracy=None, time_control=""):
         b = self.wants(tc, white, black)
         if b is None or len(moves) < MIN_PLIES:
+            return False
+        if self.only_tc and normal_time_control(time_control) != self.only_tc:
             return False
         self.counts[tc][b] += 1
         self.games.write(json.dumps({
             "site": self.site, "time_class": tc, "white": white, "black": black,
             "white_score": score, "moves": moves, "site_accuracy": site_accuracy,
+            "time_control": normal_time_control(time_control),
         }) + "\n")
         return True
 
@@ -129,7 +141,7 @@ def _int(text):
 
 
 def run_lichess(args):
-    col = Collector(args.out, "lichess", args.lo, args.hi, args.per_bin)
+    col = Collector(args.out, "lichess", args.lo, args.hi, args.per_bin, args.time_control)
     raw = urllib.request.urlopen(args.url, timeout=60)
     stream = io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(raw), encoding="utf-8", errors="replace")
     read = 0
@@ -142,7 +154,7 @@ def run_lichess(args):
             break
         if args.results_only and col.n_results >= args.max_results:
             break
-        if not args.results_only and col.full("blitz") and col.full("rapid"):
+        if not args.results_only and col.full("blitz") and (args.time_control or col.full("rapid")):
             break
         h = headers_of(text)
         tc = lichess_time_class(h.get("Event", ""))
@@ -157,10 +169,12 @@ def run_lichess(args):
             continue
         if col.n_results < args.max_results:
             col.add_result(tc, white, black, score, _int(h.get("WhiteRatingDiff")), _int(h.get("BlackRatingDiff")))
+        if args.time_control and normal_time_control(h.get("TimeControl", "")) != args.time_control:
+            continue
         if not args.results_only and col.wants(tc, white, black) is not None:
             moves = moves_of(text)
             if moves:
-                col.add_game(tc, white, black, score, moves)
+                col.add_game(tc, white, black, score, moves, time_control=h.get("TimeControl", ""))
     print(f"done: read {read:,} games, results {col.n_results:,}")
     col.report()
     col.close()
@@ -204,7 +218,7 @@ def cc_score(white_result: str, black_result: str) -> float | None:
 
 def run_chesscom(args):
     rng = random.Random(args.seed)
-    col = Collector(args.out, "chesscom", args.lo, args.hi, args.per_bin)
+    col = Collector(args.out, "chesscom", args.lo, args.hi, args.per_bin, args.time_control)
     seen_players: set[str] = set()
     seen_games: set[str] = set()
     pool: list[tuple[int, str]] = []  # opponents found in blitz games: (blitz rating, name)
@@ -280,7 +294,7 @@ def run_chesscom(args):
                 moves = moves_of(g["pgn"])
                 acc = g.get("accuracies")
                 site_acc = [acc.get("white"), acc.get("black")] if isinstance(acc, dict) else None
-                if moves and col.add_game(tc, white, black, score, moves, site_acc):
+                if moves and col.add_game(tc, white, black, score, moves, site_acc, g.get("time_control", "")):
                     picked[tc] += 1
         if requests % 25 == 0:
             print(f"requests {requests}, results {col.n_results:,}", flush=True)
@@ -298,6 +312,8 @@ def main():
         p.add_argument("--out", type=Path, default=Path("data/accuracy"))
         p.add_argument("--per-bin", type=int, default=100, help="analysed games per rating bin and time class")
         p.add_argument("--seed", type=int, default=0)
+        p.add_argument("--time-control", default=None,
+                       help="only analyse games with exactly this time control, e.g. 180+0")
     p = sub.choices["lichess"]
     p.add_argument("--url", default=DEFAULT_URL)
     p.add_argument("--lo", type=int, default=600)

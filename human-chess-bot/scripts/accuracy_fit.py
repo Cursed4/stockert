@@ -135,9 +135,12 @@ def metric_values(rows, metric: str):
     return -np.log(rows[:, 3] + 5.0)  # centipawn loss, turned so that higher is better
 
 
+DEGREE = 1  # 1 = straight line of accuracy against rating, 2 = curve
+
+
 def fit_curve(rows, metric: str):
-    """Quadratic curve: metric as a function of rating (rating in thousands)."""
-    return np.polyfit(rows[:, 1] / 1000.0, metric_values(rows, metric), 2)
+    """Metric as a function of rating (rating in thousands)."""
+    return np.polyfit(rows[:, 1] / 1000.0, metric_values(rows, metric), DEGREE)
 
 
 def invert(coef, target: float, lo: float, hi: float) -> float | None:
@@ -280,11 +283,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", type=Path, default=Path("data/accuracy"))
     ap.add_argument("--boots", type=int, default=300)
+    ap.add_argument("--degree", type=int, default=1, choices=(1, 2),
+                    help="1: accuracy rises in a straight line with rating; 2: allow a curve")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save", action="store_true", help="write the fitted maps to data/rating_maps.json")
     ap.add_argument("--maps", type=Path, default=Path("data/rating_maps.json"))
     args = ap.parse_args()
 
+    global DEGREE
+    DEGREE = args.degree
     report = {"expected_score": {}, "conversion": {}}
     print("PART 1: does the expected-score formula match real results?")
     settled_sets = []

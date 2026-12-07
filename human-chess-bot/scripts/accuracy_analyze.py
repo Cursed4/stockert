@@ -83,7 +83,8 @@ def score_game(job):
         other = "black" if key == "white" else "white"
         site_acc = g.get("site_accuracy")
         rows.append({
-            "game": index, "site": g["site"], "time_class": g["time_class"], "color": key,
+            "game": index, "site": g["site"], "time_class": g["time_class"],
+            "time_control": g.get("time_control", ""), "color": key,
             "rating": g[key], "opponent": g[other], "moves": len(losses),
             "acpl": sum(losses) / len(losses), "accuracy": sum(accs) / len(accs),
             "site_accuracy": (site_acc[0 if key == "white" else 1] if site_acc else None),
