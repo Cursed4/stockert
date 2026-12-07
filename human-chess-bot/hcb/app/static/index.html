@@ -42,6 +42,14 @@
   .tag { font-size:11px; background:#444; border-radius:3px; padding:1px 5px; margin-right:3px; }
   .tag.A { background:#8a3b2e; } .tag.D { background:#2e6b8a; } .tag.P { background:#4d5a4d; }
   .hint { font-size:12px; color:#aaa; margin-top:4px; }
+  #ratingbox { background:#262626; border-radius:6px; padding:10px 12px; margin-bottom:12px; }
+  #ratingbox .big { font-size:22px; font-weight:700; }
+  #ratingbox .sub { font-size:12px; color:#aaa; margin-top:2px; }
+  .seed { display:flex; gap:6px; margin-top:8px; }
+  .seed select { width:110px; } .seed input { flex:1; } .seed button { flex:0 0 auto; padding:6px 10px; }
+  details summary { cursor:pointer; font-size:12px; color:#aaa; margin-top:6px; }
+  #delta { font-size:13px; min-height:18px; }
+  .up { color:#8fd694; } .down { color:#ff8a80; }
 </style>
 </head>
 <body>
@@ -50,10 +58,27 @@
   <div id="board" aria-label="chessboard"></div>
 
   <div id="panel">
+    <div id="ratingbox">
+      <div class="sub">Your Stockert rating</div>
+      <div class="big"><span id="p_rating">-</span> <span id="p_prov" title="Still uncertain: play more rated games">?</span></div>
+      <div class="sub" id="p_range"></div>
+      <div class="sub" id="p_cc"></div>
+      <details>
+        <summary>Start from a rating you already have</summary>
+        <div class="seed">
+          <select id="seed_site"><option value="lichess">Lichess</option><option value="chesscom">Chess.com</option></select>
+          <input id="seed_rating" type="number" min="100" max="3500" step="10" placeholder="rating">
+          <button id="seed_go" class="secondary">Set</button>
+        </div>
+        <div class="hint">This replaces your current Stockert rating.</div>
+      </details>
+    </div>
+
     <h2>Settings (applied on New game)</h2>
-    <label>Bot rating (800 - 2400)
+    <label>Bot rating (800 - 2400, Stockert scale = Lichess scale)
       <input id="rating" type="number" min="800" max="2400" step="50" value="1500">
     </label>
+    <div class="hint" id="bot_cc"></div>
     <label>Your colour
       <select id="color"><option value="white">White</option><option value="black">Black</option></select>
     </label>
@@ -76,8 +101,10 @@
     <div class="btns">
       <button id="new">New game</button>
       <button id="takeback" class="secondary">Takeback</button>
+      <button id="resign" class="secondary">Resign</button>
     </div>
     <div id="status"></div>
+    <div id="delta"></div>
     <div id="err"></div>
 
     <h2 style="margin-top:14px">Moves (style each bot move counted as)</h2>
@@ -217,10 +244,54 @@ function renderMoves() {
   box.scrollTop = box.scrollHeight;
 }
 
+let ccMap = null;
+
+function renderRating(s) {
+  if (s.chesscom_map) ccMap = s.chesscom_map;
+  const p = s.player;
+  if (p) {
+    $('p_rating').textContent = p.rating;
+    $('p_prov').style.display = p.provisional ? '' : 'none';
+    $('p_range').textContent = '95% range ' + p.low + ' - ' + p.high + '  |  rated games: ' + p.games;
+    $('p_cc').textContent = 'About ' + p.chesscom + ' on Chess.com' + (ccMap && ccMap.provisional ? ' (rough estimate)' : '');
+  }
+  renderBotEquivalent();
+}
+
+function renderBotEquivalent() {
+  if (!ccMap) return;
+  const r = +$('rating').value;
+  if (!r) { $('bot_cc').textContent = ''; return; }
+  const cc = Math.round((r - ccMap.intercept) / ccMap.slope);
+  $('bot_cc').textContent = 'About ' + cc + ' on Chess.com' + (ccMap.provisional ? ' (rough estimate)' : '');
+}
+
+function renderDelta(s) {
+  const box = $('delta');
+  box.className = '';
+  if (!s.fen) { box.textContent = ''; return; }
+  const c = s.rating_change;
+  if (c) {
+    const d = Math.round(c.after) - Math.round(c.before);
+    box.textContent = 'Rating ' + Math.round(c.before) + ' -> ' + Math.round(c.after) + ' (' + (d >= 0 ? '+' : '') + d + ')';
+    box.className = d >= 0 ? 'up' : 'down';
+  } else if (!s.rated) {
+    box.textContent = 'Unrated game: ' + s.unrated_reason;
+  } else if (!s.result) {
+    box.textContent = 'Rated game. Your expected score: ' + Math.round(s.expected * 100) + '%';
+  } else {
+    box.textContent = '';
+  }
+}
+
 function applyState(s) {
+  renderRating(s);
+  if (!s.fen) { render(); return; }
   state = s;
   selected = null;
   $('status').textContent = describe(s);
+  $('resign').disabled = !!s.result;
+  renderDelta(s);
   renderMoves();
   render();
 }
@@ -231,23 +302,36 @@ async function post(path, body) {
   const data = await res.json();
   if (!res.ok) {
     $('err').textContent = data.error || 'error';
-    if (data.fen) applyState(data);
+    applyState(data);
     return;
   }
   applyState(data);
 }
 
-$('new').addEventListener('click', () => post('/api/new', {
-  rating: +$('rating').value,
-  color: $('color').value,
-  auto: $('auto').checked,
-  aggressive: +$('agg').value, defensive: +$('def').value, passive: +$('pas').value,
-  temperature: +$('temp').value,
-}));
+$('new').addEventListener('click', () => {
+  if (state && state.counts_if_left &&
+      !confirm('This rated game is still running. Starting a new game counts it as a loss. Continue?')) return;
+  post('/api/new', {
+    rating: +$('rating').value,
+    color: $('color').value,
+    auto: $('auto').checked,
+    aggressive: +$('agg').value, defensive: +$('def').value, passive: +$('pas').value,
+    temperature: +$('temp').value,
+  });
+});
 $('takeback').addEventListener('click', () => post('/api/takeback', {}));
+$('resign').addEventListener('click', () => {
+  if (state && !state.result && confirm('Resign this game?')) post('/api/resign', {});
+});
+$('seed_go').addEventListener('click', () => {
+  if (!$('seed_rating').value) return;
+  post('/api/rating/seed', { site: $('seed_site').value, rating: +$('seed_rating').value });
+});
+$('rating').addEventListener('input', renderBotEquivalent);
 
 bindSliders();
-fetch('/api/state').then(r => r.json()).then(d => { if (d.fen) applyState(d); else render(); });
+$('resign').disabled = true;
+fetch('/api/state').then(r => r.json()).then(applyState);
 </script>
 </body>
 </html>

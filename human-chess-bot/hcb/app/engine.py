@@ -23,6 +23,7 @@ from hcb.pipeline import rating_band
 from hcb.tagger import tag_move
 
 HISTORY = 6
+MIN_MOVES_TO_COUNT = 2  # a game you leave or resign before this many of your moves is not rated
 
 
 def load_profile_pool(data_dir: Path | None, max_per_band: int = 20000, seed: int = 0):
@@ -116,6 +117,10 @@ class Game:
         self.log: list[dict] = []  # one entry per ply, aligned with board.move_stack
         # Auto: one profile drawn from real players at this rating, fixed for the game.
         self.auto_profile = bot.auto_profile(self.rating) if auto else None
+        self.takebacks = 0
+        self.resigned = False
+        self.settled = False  # set once the result has been applied to the player's rating
+        self.rating_change: dict | None = None
         self._maybe_bot_move()
 
     # ----- helpers -------------------------------------------------------
@@ -139,7 +144,7 @@ class Game:
         self.log.append({"uci": move.uci(), "san": san, "by": by, "tags": tag_names(tags_bits)})
 
     def _maybe_bot_move(self):
-        if self.board.is_game_over() or self.board.turn == self.user_color:
+        if self.is_over() or self.board.turn == self.user_color:
             return
         history = self._history()
         move = self.bot.choose(self.board, history, self.rating, self._profile(), self.temperature)
@@ -149,7 +154,7 @@ class Game:
     # ----- public actions -----------------------------------------------
     def user_move(self, uci: str) -> str | None:
         """Returns None if accepted, or an error message."""
-        if self.board.is_game_over():
+        if self.is_over():
             return "game is over"
         if self.board.turn != self.user_color:
             return "not your turn"
@@ -179,21 +184,58 @@ class Game:
                 last_user = i
         if last_user is None:
             return "nothing to take back"
+        if self.settled or self.resigned:
+            return "game is over"
+        self.takebacks += 1
         while len(self.board.move_stack) > last_user:
             self.board.pop()
             self.log.pop()
         return None
 
-    def result_text(self):
+    def resign(self) -> str | None:
+        if self.is_over():
+            return "game is over"
+        self.resigned = True
+        return None
+
+    def is_over(self) -> bool:
+        return self.resigned or self.board.is_game_over(claim_draw=True)
+
+    def user_moves(self) -> int:
+        return sum(1 for entry in self.log if entry["by"] == "user")
+
+    def user_score(self) -> float | None:
+        """1 win, 0.5 draw, 0 loss for the user; None while the game is running."""
+        if self.resigned:
+            return 0.0
         if not self.board.is_game_over(claim_draw=True):
             return None
         outcome = self.board.outcome(claim_draw=True)
         if outcome is None or outcome.winner is None:
-            return "Draw"
-        return "You win" if outcome.winner == self.user_color else "Bot wins"
+            return 0.5
+        return 1.0 if outcome.winner == self.user_color else 0.0
+
+    def unrated_reason(self) -> str | None:
+        """Why this game does not count for the player's rating, or None if it counts."""
+        if self.takebacks:
+            return "takeback used"
+        if abs(self.temperature - 1.0) > 1e-9:
+            return "variety is not 1.0"
+        if self.resigned and self.user_moves() < MIN_MOVES_TO_COUNT:
+            return "ended before your second move"
+        return None
+
+    def result_text(self):
+        score = self.user_score()
+        if score is None:
+            return None
+        if self.resigned:
+            return "You resigned"
+        return {1.0: "You win", 0.5: "Draw", 0.0: "Bot wins"}[score]
 
     def state(self):
-        legal = [m.uci() for m in self.board.legal_moves] if self.board.turn == self.user_color else []
+        mine = self.board.turn == self.user_color and not self.is_over()
+        legal = [m.uci() for m in self.board.legal_moves] if mine else []
         return {
             "fen": self.board.fen(),
             "user_color": "white" if self.user_color == chess.WHITE else "black",
@@ -205,4 +247,7 @@ class Game:
             "auto": self.auto,
             "temperature": self.temperature,
             "bot_profile": list(self._profile()),
+            "rated": self.unrated_reason() is None,
+            "unrated_reason": self.unrated_reason(),
+            "rating_change": self.rating_change,
         }

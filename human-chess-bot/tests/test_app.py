@@ -150,3 +150,134 @@ def test_http_round_trip():
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ----- Stockert rating in the app -----
+
+from hcb.app.server import AppState  # noqa: E402
+from hcb.rating import PlayerRating  # noqa: E402
+
+FOOLS_MATE_FOR_BLACK = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2"
+
+
+def new_game(app, color="white", rating=1500, temperature=1.0):
+    app.abandon()
+    app.game = Game(app.bot, color, rating, (0.5, 0.5, 0.5), auto=False, temperature=temperature)
+    return app.game
+
+
+def test_resign_is_a_rated_loss_and_is_saved(tmp_path):
+    path = tmp_path / "player.json"
+    app = AppState(tiny_bot(), ratings_path=path)
+    g = new_game(app)
+    g.user_move("e2e4")
+    g.user_move(list(g.board.legal_moves)[0].uci())
+    assert g.resign() is None
+    app.settle()
+    assert g.result_text() == "You resigned" and g.user_score() == 0.0
+    assert app.player.games == 1 and app.player.rating < 1500
+    assert g.rating_change["after"] == pytest.approx(app.player.rating)
+    assert PlayerRating.load(path).rating == pytest.approx(app.player.rating)
+    app.settle()  # settling twice must not count the game twice
+    assert app.player.games == 1
+    assert g.user_move("d2d4") == "game is over" and g.resign() == "game is over"
+
+
+def test_win_raises_rating():
+    app = AppState(tiny_bot())
+    g = new_game(app, color="black")
+    g.board = chess.Board(FOOLS_MATE_FOR_BLACK)
+    g.log = []
+    assert g.user_move("d8h4") is None
+    app.settle()
+    assert g.result_text() == "You win"
+    assert app.player.rating > 1500 and app.player.games == 1
+    assert app.view()["rating_change"]["score"] == 1.0
+
+
+def test_takeback_makes_the_game_unrated():
+    app = AppState(tiny_bot())
+    g = new_game(app)
+    g.user_move("e2e4")
+    g.takeback()
+    assert g.unrated_reason() == "takeback used"
+    g.resign()
+    app.settle()
+    assert app.player.games == 0 and app.player.rating == 1500 and g.rating_change is None
+
+
+def test_other_variety_setting_is_unrated():
+    app = AppState(tiny_bot())
+    g = new_game(app, temperature=1.5)
+    assert g.state()["rated"] is False
+    g.resign()
+    app.settle()
+    assert app.player.games == 0
+
+
+def test_leaving_a_rated_game_counts_as_a_loss_only_after_two_moves():
+    app = AppState(tiny_bot())
+    g = new_game(app)
+    g.user_move("e2e4")
+    new_game(app)  # one move played: aborted, no rating change
+    assert app.player.games == 0
+    g = app.game
+    g.user_move("e2e4")
+    legal = list(g.board.legal_moves)
+    g.user_move(legal[0].uci())
+    assert app.view()["counts_if_left"] is True
+    new_game(app)
+    assert app.player.games == 1 and app.player.rating < 1500
+
+
+def test_view_has_rating_fields_and_chesscom_equivalents():
+    app = AppState(tiny_bot())
+    v = app.view()
+    assert v["game"] is None and v["player"]["rating"] == 1500 and v["calibrated"] is False
+    new_game(app, rating=1850)
+    v = app.view()
+    assert v["bot_strength"] == 1850 and v["bot_chesscom"] == 1600
+    assert 0 < v["expected"] < 0.5  # a 1500 player is the underdog against 1850
+
+
+def test_http_resign_and_seed():
+    server = build_server(None, None, port=0, seed=1)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+
+    def post(path, body):
+        req = urllib.request.Request(base + path, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    try:
+        with urllib.request.urlopen(base + "/api/state") as r:
+            s = json.loads(r.read())
+            assert s["game"] is None and s["player"]["rating"] == 1500
+        code, s = post("/api/rating/seed", {"site": "chesscom", "rating": 1600})
+        assert code == 200 and s["player"]["rating"] == 1850 and s["player"]["chesscom"] == 1600
+        code, s = post("/api/rating/seed", {"site": "fide", "rating": 1600})
+        assert code == 400
+        code, s = post("/api/resign", {})
+        assert code == 400
+        post("/api/new", {"rating": 1500, "color": "white", "temperature": 1.0})
+        code, s = post("/api/resign", {})  # no moves played: ends unrated
+        assert code == 200 and s["result"] == "You resigned"
+        assert s["rating_change"] is None and s["player"]["games"] == 0
+        assert s["unrated_reason"] == "ended before your second move"
+        post("/api/new", {"rating": 1500, "color": "white", "temperature": 1.0})
+        post("/api/move", {"uci": "e2e4"})
+        code, s = post("/api/move", {"uci": "a2a3"})
+        assert code == 200
+        code, s = post("/api/resign", {})
+        assert code == 200 and s["rating_change"]["after"] < 1850 and s["player"]["games"] == 1
+        code, s = post("/api/takeback", {})
+        assert code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
