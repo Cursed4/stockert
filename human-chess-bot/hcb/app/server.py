@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from hcb.app.engine import MIN_MOVES_TO_COUNT, Bot, Game, load_profile_pool
-from hcb.rating import BOT_RD, Calibration, PlayerRating, expected_outcome, load_maps
+from hcb.rating import BOT_RD, STOCKERT_SCALE, Calibration, PlayerRating, expected_outcome, load_maps
 
 STATIC = Path(__file__).parent / "static" / "index.html"
 MAX_BODY = 64 * 1024
@@ -76,7 +76,7 @@ class AppState:
         strength = self.bot_strength(g.rating)
         out["bot_strength"] = round(strength)
         out["bot_chesscom"] = int(self.maps["chesscom"].from_sr(strength) + 0.5)
-        out["expected"] = round(expected_outcome(self.player.rating, self.player.current_rd(), strength, BOT_RD), 3)
+        out["expected"] = round(expected_outcome(self.player.rating, self.player.current_rd(), strength, BOT_RD, STOCKERT_SCALE), 3)
         out["counts_if_left"] = (not g.is_over() and g.unrated_reason() is None
                                  and g.user_moves() >= MIN_MOVES_TO_COUNT)
         return out

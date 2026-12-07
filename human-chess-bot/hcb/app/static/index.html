@@ -66,7 +66,7 @@
       <details>
         <summary>Start from a rating you already have</summary>
         <div class="seed">
-          <select id="seed_site"><option value="lichess">Lichess</option><option value="chesscom">Chess.com</option></select>
+          <select id="seed_site"><option value="lichess">Lichess</option><option value="chesscom">Chess.com blitz</option></select>
           <input id="seed_rating" type="number" min="100" max="3500" step="10" placeholder="rating">
           <button id="seed_go" class="secondary">Set</button>
         </div>
@@ -253,7 +253,7 @@ function renderRating(s) {
     $('p_rating').textContent = p.rating;
     $('p_prov').style.display = p.provisional ? '' : 'none';
     $('p_range').textContent = '95% range ' + p.low + ' - ' + p.high + '  |  rated games: ' + p.games;
-    $('p_cc').textContent = 'About ' + p.chesscom + ' on Chess.com' + (ccMap && ccMap.provisional ? ' (rough estimate)' : '');
+    $('p_cc').textContent = 'About ' + p.chesscom + ' Chess.com blitz' + (ccMap && ccMap.provisional ? ' (rough estimate)' : ' (estimate)');
   }
   renderBotEquivalent();
 }
@@ -263,7 +263,7 @@ function renderBotEquivalent() {
   const r = +$('rating').value;
   if (!r) { $('bot_cc').textContent = ''; return; }
   const cc = Math.round((r - ccMap.intercept) / ccMap.slope);
-  $('bot_cc').textContent = 'About ' + cc + ' on Chess.com' + (ccMap.provisional ? ' (rough estimate)' : '');
+  $('bot_cc').textContent = 'About ' + cc + ' Chess.com blitz' + (ccMap.provisional ? ' (rough estimate)' : ' (estimate)');
 }
 
 function renderDelta(s) {

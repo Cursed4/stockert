@@ -95,11 +95,11 @@ def test_lichess_is_the_common_scale():
     assert m.to_sr(1730) == 1730 and m.from_sr(1730) == 1730 and not m.provisional
 
 
-def test_chesscom_map_round_trips_and_hits_its_anchor_points():
+def test_chesscom_map_is_the_measured_line_and_round_trips():
     m = R.DEFAULT_MAPS["chesscom"]
-    assert m.provisional
-    assert m.to_sr(1600) == pytest.approx(1850)
-    assert m.to_sr(1800) == pytest.approx(2010)
+    assert not m.provisional
+    assert m.to_sr(1000) == pytest.approx(1353)
+    assert m.to_sr(2000) == pytest.approx(1964)
     assert m.from_sr(m.to_sr(1234)) == pytest.approx(1234)
 
 
@@ -150,6 +150,27 @@ def test_calibration_interpolates_and_extends():
 
 # ----- Stockert rating for the player -----
 
+def test_scale_changes_the_curve_but_not_the_paper_defaults():
+    assert R.expected(1900, 1500, 0) == pytest.approx(10 / 11)  # 400 points = 10:1 with the paper's scale
+    assert R.expected(2150, 1500, 0, scale=650) == pytest.approx(10 / 11)  # 650 points = 10:1 on the Stockert scale
+    assert R.expected(1700, 1500, 0, scale=650) < R.expected(1700, 1500, 0)
+    assert R.STOCKERT_SCALE == 650
+
+
+def test_stockert_rating_finds_the_level_where_real_scores_match():
+    # A player who scores against a 1900 bot what real players 400 points lower score (scale 650)
+    # should settle about 400 points below the bot.
+    win_rate = R.expected(1500, 1900, 0, scale=650)
+    p = R.PlayerRating()
+    wins = 0.0
+    for i in range(3000):
+        wins += win_rate
+        score = 1.0 if wins >= 1.0 else 0.0
+        wins -= score
+        p.rate_game(1900, score, now=1000.0 + i)
+    assert abs(p.rating - 1500) < 60
+
+
 def test_new_player_starts_unrated():
     p = R.PlayerRating()
     assert (p.rating, p.rd, p.games) == (1500, 350, 0)
@@ -159,7 +180,7 @@ def test_new_player_starts_unrated():
 def test_rate_game_uses_glicko1_single_game():
     p = R.PlayerRating()
     change = p.rate_game(1500, 1.0, now=1000.0)
-    want_r, want_rd = R.glicko1_update(1500, 350, [(1500, R.BOT_RD, 1.0)])
+    want_r, want_rd = R.glicko1_update(1500, 350, [(1500, R.BOT_RD, 1.0)], R.STOCKERT_SCALE)
     assert p.rating == pytest.approx(want_r) and p.rd == pytest.approx(want_rd)
     assert p.games == 1 and p.last_played == 1000.0
     assert change["before"] == 1500 and change["after"] == pytest.approx(want_r)
@@ -187,7 +208,7 @@ def test_idle_time_raises_rd():
 def test_seed_from_a_site_rating():
     p = R.PlayerRating()
     p.seed("chesscom", 1600, R.DEFAULT_MAPS)
-    assert p.rating == pytest.approx(1850) and p.rd == 200
+    assert p.rating == pytest.approx(1719.6) and p.rd == 200
     p.seed("lichess", 1700, R.DEFAULT_MAPS)
     assert p.rating == 1700 and p.rd == 150
     with pytest.raises(ValueError):

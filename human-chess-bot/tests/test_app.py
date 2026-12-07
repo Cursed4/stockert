@@ -236,7 +236,7 @@ def test_view_has_rating_fields_and_chesscom_equivalents():
     assert v["game"] is None and v["player"]["rating"] == 1500 and v["calibrated"] is False
     new_game(app, rating=1850)
     v = app.view()
-    assert v["bot_strength"] == 1850 and v["bot_chesscom"] == 1600
+    assert v["bot_strength"] == 1850 and v["bot_chesscom"] == 1813
     assert 0 < v["expected"] < 0.5  # a 1500 player is the underdog against 1850
 
 
@@ -260,7 +260,7 @@ def test_http_resign_and_seed():
             s = json.loads(r.read())
             assert s["game"] is None and s["player"]["rating"] == 1500
         code, s = post("/api/rating/seed", {"site": "chesscom", "rating": 1600})
-        assert code == 200 and s["player"]["rating"] == 1850 and s["player"]["chesscom"] == 1600
+        assert code == 200 and s["player"]["rating"] == 1720 and s["player"]["chesscom"] == 1600
         code, s = post("/api/rating/seed", {"site": "fide", "rating": 1600})
         assert code == 400
         code, s = post("/api/resign", {})
@@ -275,7 +275,7 @@ def test_http_resign_and_seed():
         code, s = post("/api/move", {"uci": "a2a3"})
         assert code == 200
         code, s = post("/api/resign", {})
-        assert code == 200 and s["rating_change"]["after"] < 1850 and s["player"]["games"] == 1
+        assert code == 200 and s["rating_change"]["after"] < 1720 and s["player"]["games"] == 1
         code, s = post("/api/takeback", {})
         assert code == 400
     finally:

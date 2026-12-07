@@ -2,8 +2,9 @@
 
 The rating setting tells the model which humans to imitate. That is not proof that the "1800"
 setting really beats the "1400" setting as often as the rating curve says. This script checks:
-neighbouring settings play each other, the score gives the real gap between them (the Elo curve
-turned around), and the gaps add up to a ladder of measured strengths.
+neighbouring settings play each other, the score gives the real gap between them (the rating
+curve turned around, with the scale of 650 that real games follow), and the gaps add up to a
+ladder of measured strengths.
 
 Self-play only measures differences. The ladder is placed so its average equals the average of
 the settings. The result is saved as JSON; the board app uses it (--calibration) as the bot's
@@ -27,7 +28,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from hcb.app.engine import HISTORY, Bot  # noqa: E402
-from hcb.rating import gap_from_score, ladder_from_gaps  # noqa: E402
+from hcb.rating import STOCKERT_SCALE, gap_from_score, ladder_from_gaps  # noqa: E402
 
 UNIFORM = (1 / 3, 1 / 3, 1 / 3)
 
@@ -79,11 +80,11 @@ def main():
     print(f"{'pair':>11} {'score of higher':>16} {'expected':>9} {'nominal gap':>12} {'measured gap':>13} {'+/-':>6}")
     for low, high in zip(settings, settings[1:]):
         score = match(bot, low, high, args.games, args.max_plies, args.temperature)
-        gap = gap_from_score(score, args.games)
-        expected = 1.0 / (1.0 + 10 ** (-(high - low) / 400.0))
+        gap = gap_from_score(score, args.games, STOCKERT_SCALE)
+        expected = 1.0 / (1.0 + 10 ** (-(high - low) / STOCKERT_SCALE))
         # Rough 95% error of the gap from the spread of the score (0.5 per game at most).
         s = min(max(score, 0.5 / args.games), 1 - 0.5 / args.games)
-        err = 1.96 * 0.5 / math.sqrt(args.games) * 400.0 / (math.log(10) * s * (1 - s))
+        err = 1.96 * 0.5 / math.sqrt(args.games) * STOCKERT_SCALE / (math.log(10) * s * (1 - s))
         gaps.append(gap)
         rows.append({"low": low, "high": high, "score": score, "gap": gap, "error": err})
         print(f"{low:>5}-{high:<5} {score:>16.3f} {expected:>9.3f} {high - low:>12} {gap:>13.0f} {err:>6.0f}", flush=True)

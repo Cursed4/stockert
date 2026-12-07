@@ -1,8 +1,8 @@
 """Fit the Chess.com -> Stockert (Lichess scale) rating map from real rating pairs.
 
-The default map in hcb/rating.py is a rough line through two forum estimates. Replace it with a
-fit to pairs of ratings held by the same people on both sites (for example a published
-comparison table, or accounts you know).
+The default map in hcb/rating.py is measured by matching move accuracy (see docs/rating.md).
+This script is another way to set it: fit a line to pairs of ratings held by the same people on
+both sites (for example a published comparison table, or accounts you know).
 
 Input: a CSV file with two numbers per line: chesscom_rating,lichess_rating
 (a header line is fine). Use one time control for both columns, e.g. blitz with blitz.

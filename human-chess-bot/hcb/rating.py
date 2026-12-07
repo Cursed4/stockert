@@ -16,7 +16,8 @@ Stockert rating (SR)
   * Scale: the Lichess scale, because the bot is trained on Lichess games labelled with Lichess ratings.
   * A Chess.com rating is moved onto SR with a RatingMap.
   * The human player is rated with Glicko-1, one game per rating period (as FICS does), against the
-    bot treated as a fixed-rating opponent.
+    bot treated as a fixed-rating opponent. The scale is 650 instead of 400 (STOCKERT_SCALE),
+    because that is what real results on both sites follow.
 """
 
 from __future__ import annotations
@@ -171,13 +172,14 @@ class RatingMap:
 
 
 # SR is the Lichess scale, so Lichess maps to itself.
-# The Chess.com line passes through two blitz estimates quoted on the Lichess forum
-# (Chess.com 1600 = Lichess 1850, Chess.com 1800 = Lichess 2010). Two points are thin evidence:
-# it is marked provisional. Replace it with scripts/fit_rating_map.py and real rating pairs.
+# The Chess.com line is measured: players on the two sites are matched by how accurately they
+# play (Stockfish), on 3+0 blitz games, 5,000 Lichess and 5,500 Chess.com player-games
+# (scripts/accuracy_*.py, docs/rating.md). Valid for Chess.com blitz ratings 400-2600.
+# The first version was a guess (0.8 * rating + 570) and was replaced by this measurement.
 DEFAULT_MAPS = {
     "lichess": RatingMap(1.0, 0.0, provisional=False, source="SR is defined as the Lichess scale"),
-    "chesscom": RatingMap(0.8, 570.0, provisional=True,
-                          source="line through two forum blitz estimates (1600->1850, 1800->2010)"),
+    "chesscom": RatingMap(0.611, 742.0, provisional=False,
+                          source="Stockfish accuracy matching, 3+0 blitz, 10,500 player-games"),
 }
 
 
@@ -217,14 +219,14 @@ def save_maps(path: Path, maps: dict[str, RatingMap]) -> None:
 # ----- Bot strength calibration ------------------------------------------------
 
 
-def gap_from_score(score: float, games: int) -> float:
+def gap_from_score(score: float, games: int, scale: float = SCALE) -> float:
     """Rating gap implied by an average score (the Elo curve turned around).
 
     A perfect or zero score would give an infinite gap, so the score is pulled in by half a game.
     """
     lo = 0.5 / games
     s = min(max(score, lo), 1.0 - lo)
-    return -400.0 * math.log10(1.0 / s - 1.0)
+    return -scale * math.log10(1.0 / s - 1.0)
 
 
 def ladder_from_gaps(settings, gaps):
@@ -269,6 +271,12 @@ class Calibration:
 
 # ----- Stockert rating for the human player --------------------------------------
 
+# Measured on about 450,000 real games from both sites: the higher-rated player scores less
+# often than the paper's scale of 400 predicts. A scale of 650 fits the real results
+# (docs/rating.md). The Stockert rating uses it, so that a rating gap to the bot predicts
+# the same score as the same gap between two real players.
+STOCKERT_SCALE = 650.0
+
 # The bot's rating is its setting, but how well the setting matches real strength is not exact.
 # Until a calibration run says otherwise, the bot is treated like a normal active player.
 BOT_RD = 80.0
@@ -300,8 +308,8 @@ class PlayerRating:
             raise ValueError("score must be 1, 0.5 or 0")
         now = time.time() if now is None else now
         rd_before = self.current_rd(now)
-        exp = expected_outcome(self.rating, rd_before, bot_rating, bot_rd)
-        new_r, new_rd = glicko1_update(self.rating, rd_before, [(bot_rating, bot_rd, score)])
+        exp = expected_outcome(self.rating, rd_before, bot_rating, bot_rd, STOCKERT_SCALE)
+        new_r, new_rd = glicko1_update(self.rating, rd_before, [(bot_rating, bot_rd, score)], STOCKERT_SCALE)
         change = {
             "time": now, "bot_rating": bot_rating, "score": score, "expected": exp,
             "before": self.rating, "after": new_r, "rd_before": rd_before, "rd_after": max(new_rd, RD_MIN),
