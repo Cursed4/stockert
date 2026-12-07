@@ -36,19 +36,23 @@ RD_MIN = 30.0  # the paper's suggested floor, so ratings can still move
 START_RATING = 1500.0
 
 
-def g(rd: float) -> float:
+SCALE = 400.0  # the paper's scale: a gap of SCALE points means 10:1 odds
+
+
+def g(rd: float, scale: float = SCALE) -> float:
     """Weight of an opponent: lower when their rating is less certain."""
-    return 1.0 / math.sqrt(1.0 + 3.0 * Q * Q * rd * rd / (math.pi**2))
+    q = math.log(10) / scale
+    return 1.0 / math.sqrt(1.0 + 3.0 * q * q * rd * rd / (math.pi**2))
 
 
-def expected(r: float, r_j: float, rd_j: float) -> float:
+def expected(r: float, r_j: float, rd_j: float, scale: float = SCALE) -> float:
     """E(s | r, r_j, RD_j): expected score used inside the rating update."""
-    return 1.0 / (1.0 + 10 ** (-g(rd_j) * (r - r_j) / 400.0))
+    return 1.0 / (1.0 + 10 ** (-g(rd_j, scale) * (r - r_j) / scale))
 
 
-def expected_outcome(r_i: float, rd_i: float, r_j: float, rd_j: float) -> float:
+def expected_outcome(r_i: float, rd_i: float, r_j: float, rd_j: float, scale: float = SCALE) -> float:
     """Expected score of player i against player j, allowing for both RDs."""
-    return 1.0 / (1.0 + 10 ** (-g(math.sqrt(rd_i**2 + rd_j**2)) * (r_i - r_j) / 400.0))
+    return 1.0 / (1.0 + 10 ** (-g(math.sqrt(rd_i**2 + rd_j**2), scale) * (r_i - r_j) / scale))
 
 
 def inflate_rd(rd_old: float, c: float, t: float = 1.0) -> float:
@@ -61,24 +65,26 @@ def solve_c(rd_typical: float, periods: float) -> float:
     return math.sqrt((RD_MAX**2 - rd_typical**2) / periods)
 
 
-def glicko1_update(r: float, rd: float, results) -> tuple[float, float]:
+def glicko1_update(r: float, rd: float, results, scale: float = SCALE) -> tuple[float, float]:
     """Step 2. `results` is a list of (opponent rating, opponent RD, score), score in {1, 0.5, 0}.
 
     Returns (r', RD'). With no games the rating and RD are returned unchanged.
+    `scale` replaces the paper's 400 everywhere (q = ln(10) / scale).
     """
     results = list(results)
     if not results:
         return r, rd
+    q = math.log(10) / scale
     inv_d2 = 0.0
     total = 0.0
     for r_j, rd_j, s in results:
-        gj = g(rd_j)
-        e = expected(r, r_j, rd_j)
+        gj = g(rd_j, scale)
+        e = expected(r, r_j, rd_j, scale)
         inv_d2 += gj * gj * e * (1.0 - e)
         total += gj * (s - e)
-    inv_d2 *= Q * Q
+    inv_d2 *= q * q
     denom = 1.0 / (rd * rd) + inv_d2
-    return r + (Q / denom) * total, math.sqrt(1.0 / denom)
+    return r + (q / denom) * total, math.sqrt(1.0 / denom)
 
 
 def confidence_interval(r: float, rd: float) -> tuple[float, float]:
