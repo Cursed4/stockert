@@ -328,6 +328,7 @@ def run(source_url: str, out_dir: Path, target_games: int, max_games: int | None
 
     import urllib.request
     raw = urllib.request.urlopen(source_url, timeout=60)
+    expected_bytes = int(raw.headers.get("Content-Length") or 0)  # 0 if the server does not say
     counted = CountingReader(raw)
     stream = io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(counted), encoding="utf-8", errors="replace")
 
@@ -342,6 +343,17 @@ def run(source_url: str, out_dir: Path, target_games: int, max_games: int | None
     games_seen = skip
     t0 = time.time()
     texts = iter_game_texts(skip_source(stream, skip))
+    pending = next(texts, None)  # one game of look-ahead: see below
+
+    def cut_short():
+        return expected_bytes and counted.count < expected_bytes
+
+    def stop_early():
+        # The connection closed before the whole file arrived. Save, then let the caller retry.
+        save()
+        stream.close()
+        raise ConnectionError(f"download ended early: {counted.count:,} of {expected_bytes:,} bytes")
+
     while True:
         if max_games is not None and state["games_read"] >= max_games:
             break
@@ -351,10 +363,17 @@ def run(source_url: str, out_dir: Path, target_games: int, max_games: int | None
         if all(c >= per_band for c in band_counts):
             log("all rating bands are full")
             break
-        text = next(texts, None)
+        text = pending
         if text is None:
+            if cut_short():
+                stop_early()
             log("end of stream")
             break
+        pending = next(texts, None)
+        if pending is None and cut_short():
+            # `text` is the last piece before the cut, so it may be only part of a game.
+            # It is not counted: the retry reads it again in full.
+            stop_early()
         games_seen += 1
         state["games_read"] += 1
 
