@@ -1,0 +1,97 @@
+{
+ "source": "Lichess blitz, October 2026, settled ratings",
+ "games": 277327,
+ "score_at_300": 0.763,
+ "buckets": [
+  {
+   "gap": [
+    1,
+    50
+   ],
+   "mean_gap": 20.0,
+   "games": 186265,
+   "score": 0.5182
+  },
+  {
+   "gap": [
+    50,
+    100
+   ],
+   "mean_gap": 70.0,
+   "games": 56241,
+   "score": 0.5624
+  },
+  {
+   "gap": [
+    100,
+    150
+   ],
+   "mean_gap": 119.6,
+   "games": 19239,
+   "score": 0.6087
+  },
+  {
+   "gap": [
+    150,
+    200
+   ],
+   "mean_gap": 168.8,
+   "games": 4833,
+   "score": 0.6579
+  },
+  {
+   "gap": [
+    200,
+    250
+   ],
+   "mean_gap": 223.3,
+   "games": 2380,
+   "score": 0.7258
+  },
+  {
+   "gap": [
+    250,
+    300
+   ],
+   "mean_gap": 273.9,
+   "games": 1718,
+   "score": 0.7581
+  },
+  {
+   "gap": [
+    300,
+    350
+   ],
+   "mean_gap": 323.2,
+   "games": 1421,
+   "score": 0.7709
+  },
+  {
+   "gap": [
+    350,
+    400
+   ],
+   "mean_gap": 374.4,
+   "games": 1116,
+   "score": 0.7849
+  },
+  {
+   "gap": [
+    400,
+    500
+   ],
+   "mean_gap": 445.2,
+   "games": 1672,
+   "score": 0.8298
+  },
+  {
+   "gap": [
+    500,
+    700
+   ],
+   "mean_gap": 582.5,
+   "games": 1599,
+   "score": 0.869
+  }
+ ]
+}
